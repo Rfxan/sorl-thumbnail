@@ -679,8 +679,9 @@ class SimpleTestCase(BaseTestCase):
             self.assertEqual(getattr(img, 'n_frames', 1), n_frames)
 
     @unittest.skipIf(
-        'vips_engine' not in settings.THUMBNAIL_ENGINE,
-        'the PIL engine picks a window for each frame',
+        'pil_engine' not in settings.THUMBNAIL_ENGINE
+        and 'vips_engine' not in settings.THUMBNAIL_ENGINE,
+        'only the PIL and vips engines keep every frame of an animated GIF',
     )
     def test_animated_gif_smart_crop(self):
         # A red bar that stays in place, and noise moving from the left to the right
@@ -704,8 +705,9 @@ class SimpleTestCase(BaseTestCase):
         self.assertEqual(bars[0], bars[1])
 
     @unittest.skipIf(
-        'vips_engine' not in settings.THUMBNAIL_ENGINE,
-        'the PIL engine trims each frame on its own',
+        'pil_engine' not in settings.THUMBNAIL_ENGINE
+        and 'vips_engine' not in settings.THUMBNAIL_ENGINE,
+        'only the PIL and vips engines keep every frame of an animated GIF',
     )
     def test_animated_gif_remove_border(self):
         # A wide and a tall square, together they leave a 10 px border

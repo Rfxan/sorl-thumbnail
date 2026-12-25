@@ -84,12 +84,33 @@ class Engine(EngineBase):
         if options['format'] != 'GIF' or not getattr(image, 'is_animated', False):
             return super().create(image, geometry, options)
 
-        frames = []
-        for frame in ImageSequence.Iterator(image):
-            # Copy, seeking to the next frame reuses the same image
-            thumbnail = super().create(frame.copy(), geometry, options)
-            thumbnail.info['duration'] = frame.info.get('duration', 0)
-            frames.append(thumbnail)
+        # Copy, seeking to the next frame reuses the same image
+        frames = [frame.copy() for frame in ImageSequence.Iterator(image)]
+        durations = [frame.info.get('duration', 0) for frame in frames]
+
+        # The steps of EngineBase.create(), but with one box for the whole animation
+        # when it depends on the pixels, a box per frame makes the picture jump
+        for step in (self.cropbox, self.orientation, self.colorspace):
+            frames = [step(frame, geometry, options) for frame in frames]
+
+        if options.get('remove_border', False):
+            box = self._border_box(frames, *frames[0].size)
+            frames = [frame.crop(box) for frame in frames]
+
+        frames = [self.scale(frame, geometry, options) for frame in frames]
+
+        if options['crop'] == 'smart':
+            # The first frame picks the box
+            box = self._entropy_box(frames[0], *geometry, *frames[0].size)
+            frames = [frame.crop(box) for frame in frames]
+        else:
+            frames = [self.crop(frame, geometry, options) for frame in frames]
+
+        for step in (self.rounded, self.blur, self.padding):
+            frames = [step(frame, geometry, options) for frame in frames]
+
+        for frame, duration in zip(frames, durations, strict=True):
+            frame.info['duration'] = duration
         return frames
 
     def get_image(self, source):
@@ -194,8 +215,14 @@ class Engine(EngineBase):
         return image
 
     def _remove_border(self, image, image_width, image_height):
+        return image.crop(self._border_box([image], image_width, image_height))
+
+    def _border_box(self, frames, image_width, image_height):
         def entropy(box):
-            section = image.crop(box)
+            # A strip is only border when it is plain in every frame
+            return max(frame_entropy(frame.crop(box)) for frame in frames)
+
+        def frame_entropy(section):
             if section.mode not in ('RGBA', 'LA'):
                 return self._get_image_entropy(section)
             # A border is plain on black and on white, whatever color is under transparent pixels
@@ -226,11 +253,15 @@ class Engine(EngineBase):
                    and entropy((right - step, top, right, bottom)) < 2.0):
                 right -= step
 
-        return image.crop((left, top, right, bottom))
+        return left, top, right, bottom
+
+    def _entropy_crop(self, image, geometry_width, geometry_height, image_width, image_height):
+        return image.crop(self._entropy_box(
+            image, geometry_width, geometry_height, image_width, image_height))
 
     # Credit to chrisopherhan https://github.com/christopherhan/pycrop
     # This is just a slight rework of pycrops implimentation
-    def _entropy_crop(self, image, geometry_width, geometry_height, image_width, image_height):
+    def _entropy_box(self, image, geometry_width, geometry_height, image_width, image_height):
         geometry_ratio = geometry_width / geometry_height
         target_width = max(min(image_width, round(image_height * geometry_ratio)), 1)
         target_height = max(min(image_height, round(image_width / geometry_ratio)), 1)
@@ -255,7 +286,7 @@ class Engine(EngineBase):
             else:
                 top += step
 
-        return image.crop((left, top, right, bottom))
+        return left, top, right, bottom
 
     # Add the histogram_entropy fumnction as a static method:
     _get_image_entropy = staticmethod(histogram_entropy)
